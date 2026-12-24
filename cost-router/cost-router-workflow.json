@@ -1,0 +1,367 @@
+{
+  "connections": {
+    "Call the routed model (add your API key)": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Receipt \u2014 what it cost and why",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Cap hit?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Refuse \u2014 cap protects you",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Call the routed model (add your API key)",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Check daily cap": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Cap hit?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Estimate cost first": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Check daily cap",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Receipt \u2014 what it cost and why": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Return answer + receipt",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Receive task": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Settings \u2014 edit these",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Settings \u2014 edit these": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Estimate cost first",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "name": "Cost Router \u2014 route every AI call to the cheapest model that can do the job, with a hard daily cap",
+  "nodes": [
+    {
+      "id": "a1000001-0000-4000-8000-000000000001",
+      "name": "Receive task",
+      "parameters": {
+        "httpMethod": "POST",
+        "options": {},
+        "path": "cost-router",
+        "responseMode": "responseNode"
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2
+    },
+    {
+      "id": "a1000001-0000-4000-8000-000000000002",
+      "name": "Settings \u2014 edit these",
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f1",
+              "name": "daily_cap_usd",
+              "type": "number",
+              "value": 5
+            },
+            {
+              "id": "f2",
+              "name": "warn_at_fraction",
+              "type": "number",
+              "value": 0.8
+            },
+            {
+              "id": "f3",
+              "name": "cheap_model",
+              "type": "string",
+              "value": "YOUR_CHEAP_MODEL_ID"
+            },
+            {
+              "id": "f4",
+              "name": "standard_model",
+              "type": "string",
+              "value": "YOUR_STANDARD_MODEL_ID"
+            },
+            {
+              "id": "f5",
+              "name": "premium_model",
+              "type": "string",
+              "value": "YOUR_PREMIUM_MODEL_ID"
+            },
+            {
+              "id": "f6",
+              "name": "price_per_1m_input_cheap",
+              "type": "number",
+              "value": 0.3
+            },
+            {
+              "id": "f7",
+              "name": "price_per_1m_input_standard",
+              "type": "number",
+              "value": 2
+            },
+            {
+              "id": "f8",
+              "name": "price_per_1m_input_premium",
+              "type": "number",
+              "value": 4
+            }
+          ]
+        },
+        "options": {}
+      },
+      "position": [
+        220,
+        0
+      ],
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4
+    },
+    {
+      "id": "a1000001-0000-4000-8000-000000000003",
+      "name": "Estimate cost first",
+      "parameters": {
+        "jsCode": "// Estimate cost BEFORE spending anything.\n// Input task shape: { task_type: 'classify'|'summarize'|'write'|'reason', prompt: string, est_output_tokens?: number }\nconst task = $('Receive task').first().json.body ?? $('Receive task').first().json;\nconst s = $('Settings \u2014 edit these').first().json;\nconst prompt = String(task.prompt ?? '');\nconst estInputTokens = Math.ceil(prompt.length / 4);\nconst estOutputTokens = Number(task.est_output_tokens ?? 500);\nconst tierByType = { classify: 'cheap', summarize: 'cheap', write: 'standard', reason: 'premium' };\nconst tier = tierByType[task.task_type] ?? 'standard';\nconst priceIn = { cheap: s.price_per_1m_input_cheap, standard: s.price_per_1m_input_standard, premium: s.price_per_1m_input_premium }[tier];\n// Output priced at 4x input as a conservative default; edit to your provider's real rates.\nconst estCost = ((estInputTokens * priceIn) + (estOutputTokens * priceIn * 4)) / 1e6;\nconst model = { cheap: s.cheap_model, standard: s.standard_model, premium: s.premium_model }[tier];\nreturn [{ json: { task_type: task.task_type ?? 'write', prompt, tier, model, est_input_tokens: estInputTokens, est_output_tokens: estOutputTokens, est_cost_usd: Number(estCost.toFixed(6)), daily_cap_usd: s.daily_cap_usd, warn_at_fraction: s.warn_at_fraction } }];"
+      },
+      "position": [
+        440,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "a1000001-0000-4000-8000-000000000004",
+      "name": "Check daily cap",
+      "parameters": {
+        "jsCode": "// Read today's spend from workflow static data (swap for a database/Sheet in production).\nconst staticData = $getWorkflowStaticData('global');\nconst today = new Date().toISOString().slice(0, 10);\nif (staticData.day !== today) { staticData.day = today; staticData.spent_usd = 0; staticData.calls = 0; }\nconst item = $input.first().json;\nconst spent = Number(staticData.spent_usd ?? 0);\nconst projected = spent + item.est_cost_usd;\nconst cap = item.daily_cap_usd;\nlet decision = 'GO';\nif (projected > cap) decision = 'STOP';\nelse if (projected >= cap * item.warn_at_fraction) decision = 'WARN';\nreturn [{ json: { ...item, spent_today_usd: Number(spent.toFixed(6)), projected_usd: Number(projected.toFixed(6)), decision } }];"
+      },
+      "position": [
+        660,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "a1000001-0000-4000-8000-000000000005",
+      "name": "Cap hit?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.decision }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "STOP"
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        },
+        "options": {}
+      },
+      "position": [
+        880,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "a1000001-0000-4000-8000-000000000006",
+      "name": "Refuse \u2014 cap protects you",
+      "parameters": {
+        "options": {
+          "responseCode": 429
+        },
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'STOPPED', reason: 'Daily cap would be exceeded. No call was made and nothing was spent.', spent_today_usd: $json.spent_today_usd, daily_cap_usd: $json.daily_cap_usd, est_cost_usd: $json.est_cost_usd, model_not_called: $json.model }) }}"
+      },
+      "position": [
+        1100,
+        -140
+      ],
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4
+    },
+    {
+      "id": "a1000001-0000-4000-8000-000000000007",
+      "name": "Call the routed model (add your API key)",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "jsonBody": "={{ JSON.stringify({ model: $json.model, messages: [{ role: 'user', content: $json.prompt }], max_tokens: $json.est_output_tokens }) }}",
+        "method": "POST",
+        "options": {
+          "timeout": 120000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "https://api.openai.com/v1/chat/completions"
+      },
+      "position": [
+        1100,
+        140
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    },
+    {
+      "id": "a1000001-0000-4000-8000-000000000008",
+      "name": "Receipt \u2014 what it cost and why",
+      "parameters": {
+        "jsCode": "// Record actual spend and write a receipt for every call.\nconst routed = $('Check daily cap').first().json;\nconst resp = $input.first().json;\nconst usage = resp.usage ?? {};\nconst actualInput = usage.prompt_tokens ?? routed.est_input_tokens;\nconst actualOutput = usage.completion_tokens ?? routed.est_output_tokens;\nconst s = $('Settings \u2014 edit these').first().json;\nconst priceIn = { cheap: s.price_per_1m_input_cheap, standard: s.price_per_1m_input_standard, premium: s.price_per_1m_input_premium }[routed.tier];\nconst actualCost = ((actualInput * priceIn) + (actualOutput * priceIn * 4)) / 1e6;\nconst staticData = $getWorkflowStaticData('global');\nstaticData.spent_usd = Number((Number(staticData.spent_usd ?? 0) + actualCost).toFixed(6));\nstaticData.calls = Number(staticData.calls ?? 0) + 1;\nconst receipt = {\n  status: routed.decision === 'WARN' ? 'OK_WARN_80_PERCENT_OF_CAP' : 'OK',\n  model: routed.model,\n  tier: routed.tier,\n  est_cost_usd: routed.est_cost_usd,\n  actual_cost_usd: Number(actualCost.toFixed(6)),\n  input_tokens: actualInput,\n  output_tokens: actualOutput,\n  spent_today_usd: staticData.spent_usd,\n  daily_cap_usd: routed.daily_cap_usd,\n  calls_today: staticData.calls,\n  answer: resp.choices?.[0]?.message?.content ?? null\n};\nreturn [{ json: receipt }];"
+      },
+      "position": [
+        1320,
+        140
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "a1000001-0000-4000-8000-000000000009",
+      "name": "Return answer + receipt",
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        },
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}"
+      },
+      "position": [
+        1540,
+        140
+      ],
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4
+    },
+    {
+      "parameters": {
+        "content": "## Cost Router\nEstimate every AI call before it runs, route it to the cheapest model that can do the job, and hard-stop at a daily cap you set. A receipt for every call.\n\n**Setup takes ~5 minutes:** edit the Settings node, add your API key, activate, POST to the webhook.",
+        "height": 220,
+        "width": 560,
+        "color": 4
+      },
+      "id": "sticky-start-16339",
+      "name": "Sticky: Start here",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Edit Settings\nSet your daily cap, three model IDs (cheap / standard / premium) and per-1M input prices in **Settings \u2014 edit these**. Output is estimated at 4x input; edit the multiplier in the Code nodes if your provider differs.",
+        "height": 220,
+        "width": 420,
+        "color": 5
+      },
+      "id": "sticky-step-35762",
+      "name": "Sticky: Step 1 \u2014 Settings",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        200,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Add your API key\nOpen **Call the routed model** and add a Header Auth credential: `Authorization: Bearer YOUR_KEY`. Pre-pointed at https://api.openai.com/v1/chat/completions \u2014 change URL/body for Anthropic, OpenRouter, or a local model.",
+        "height": 220,
+        "width": 520,
+        "color": 6
+      },
+      "id": "sticky-step-13423",
+      "name": "Sticky: Step 2 \u2014 API key",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        820,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Activate & test\nPOST to the webhook:\n`{\"task_type\":\"summarize\",\"prompt\":\"...\",\"est_output_tokens\":300}`\nTypes: classify/summarize (cheap), write (standard), reason (premium). Cross your cap and watch it refuse with a 429 receipt \u2014 that's the point. At 80% of cap every receipt warns.",
+        "height": 240,
+        "width": 560,
+        "color": 7
+      },
+      "id": "sticky-step-89881",
+      "name": "Sticky: Step 3 \u2014 Test it",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        340
+      ]
+    }
+  ],
+  "pinData": {}
+}
